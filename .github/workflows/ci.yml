@@ -10,6 +10,12 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Tool versions are pinned (Rust toolchain, and with it rustfmt and clippy;
+# cargo-llvm-cov), so a new release cannot turn the gate red on its own. That
+# happened once: this workflow passed on its pull request and failed on main,
+# where a newer stable clippy reported `needless_range_loop`. Raise a version
+# deliberately, in a change that also fixes what the new version reports.
+
 # Scope: the `guitar-amp-dsp` library (default `std` feature on the host, and
 # `--no-default-features` no_std on a bare-metal target). The ESP32 binary
 # (`main.rs`, feature `esp32`) needs the Xtensa ESP-IDF toolchain and is not
@@ -20,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -39,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: thumbv7em-none-eabihf
           components: clippy
@@ -81,13 +87,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov@0.9.4
 
       # Threshold sits just below the measured baseline (99.1% lines).
       - name: Coverage

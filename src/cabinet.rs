@@ -355,8 +355,8 @@ mod tests {
         assert_eq!(ir.name, "Bypass");
         assert!(approx_eq(ir.samples[0], 1.0, 1e-6));
         // All other samples should be zero
-        for i in 1..MAX_IR_LENGTH {
-            assert!(approx_eq(ir.samples[i], 0.0, 1e-6));
+        for &sample in &ir.samples[1..MAX_IR_LENGTH] {
+            assert!(approx_eq(sample, 0.0, 1e-6));
         }
     }
 
