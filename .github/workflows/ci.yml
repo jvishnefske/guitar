@@ -58,6 +58,30 @@ jobs:
       - name: Build (no_std)
         run: cargo build --locked --lib --no-default-features --target thumbv7em-none-eabihf --release
 
+  web:
+    name: web pages (test + coverage)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Pinned: the coverage numbers come from this version's test runner.
+          node-version: 24.22.1
+
+      # Runs the inline scripts of index.html and docs/index.html against a
+      # fake DOM (web-tests/harness.mjs). No dependencies, so no npm install.
+      # Coverage is measured on the two page scripts, which the harness writes
+      # to target/web-tests/. Thresholds are the measured baseline: 100% lines
+      # and functions, 99.48% branches.
+      - name: Test with coverage
+        run: >
+          node --test --experimental-test-coverage
+          --test-coverage-include='target/web-tests/*.js'
+          --test-coverage-lines=100
+          --test-coverage-branches=99
+          --test-coverage-functions=100
+          'web-tests/*.test.mjs'
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest
