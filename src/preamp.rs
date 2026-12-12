@@ -372,8 +372,8 @@ impl Preamp {
             sample_rate,
         };
         // Initialize all active stages with default parameters
-        for i in 0..num {
-            preamp.stages[i] = Some(TriodeStage::new(StageParams::default(), sample_rate));
+        for stage in preamp.stages.iter_mut().take(num) {
+            *stage = Some(TriodeStage::new(StageParams::default(), sample_rate));
         }
         preamp
     }
@@ -486,10 +486,8 @@ impl Preamp {
     #[inline]
     pub fn process_sample(&mut self, x: f32) -> f32 {
         let mut y = x;
-        for i in 0..self.num_stages {
-            if let Some(ref mut stage) = self.stages[i] {
-                y = stage.process(y);
-            }
+        for stage in self.stages.iter_mut().take(self.num_stages).flatten() {
+            y = stage.process(y);
         }
         y
     }
