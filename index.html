@@ -280,10 +280,20 @@
             <div id="bandpassParams" class="filter-params hidden">
                 <div class="param-group">
                     <label>Low Frequency (Hz)</label>
+                    <div class="slider-row">
+                        <span>20</span>
+                        <span id="bpLowValue" class="slider-value">200 Hz</span>
+                        <span>20000</span>
+                    </div>
                     <input type="range" id="bpLow" min="20" max="20000" value="200" oninput="updateBpLow(this.value)">
                 </div>
                 <div class="param-group">
                     <label>High Frequency (Hz)</label>
+                    <div class="slider-row">
+                        <span>20</span>
+                        <span id="bpHighValue" class="slider-value">5000 Hz</span>
+                        <span>20000</span>
+                    </div>
                     <input type="range" id="bpHigh" min="20" max="20000" value="5000" oninput="updateBpHigh(this.value)">
                 </div>
             </div>
@@ -291,14 +301,29 @@
             <div id="parametricParams" class="filter-params hidden">
                 <div class="param-group">
                     <label>Center Frequency (Hz)</label>
+                    <div class="slider-row">
+                        <span>20</span>
+                        <span id="peqFreqValue" class="slider-value">1000 Hz</span>
+                        <span>20000</span>
+                    </div>
                     <input type="range" id="peqFreq" min="20" max="20000" value="1000" oninput="updatePeqFreq(this.value)">
                 </div>
                 <div class="param-group">
                     <label>Gain (dB)</label>
+                    <div class="slider-row">
+                        <span>-12</span>
+                        <span id="peqGainValue" class="slider-value">0 dB</span>
+                        <span>12</span>
+                    </div>
                     <input type="range" id="peqGain" min="-12" max="12" value="0" oninput="updatePeqGain(this.value)">
                 </div>
                 <div class="param-group">
                     <label>Q Factor</label>
+                    <div class="slider-row">
+                        <span>0.1</span>
+                        <span id="peqQValue" class="slider-value">1</span>
+                        <span>10</span>
+                    </div>
                     <input type="range" id="peqQ" min="0.1" max="10" step="0.1" value="1" oninput="updatePeqQ(this.value)">
                 </div>
             </div>
@@ -404,11 +429,26 @@
             } catch (error) {
                 const errorMessage = error && error.message ? error.message : 'Unknown connection error';
                 log(`Error: ${errorMessage}`, 'error');
-                // Reset state on error
+
+                // Reset state on error. A failure after the GATT connection was
+                // opened (missing service or characteristic, notifications
+                // refused) would otherwise leave the link up with nothing left
+                // to disconnect it, so it is dropped before the device is forgotten.
+                const failedDevice = device;
                 device = null;
                 server = null;
                 controlChar = null;
                 statusChar = null;
+                if (failedDevice) {
+                    failedDevice.removeEventListener('gattserverdisconnected', onDisconnected);
+                    if (failedDevice.gatt && failedDevice.gatt.connected) {
+                        failedDevice.gatt.disconnect();
+                    }
+                }
+                const deviceNameEl = document.getElementById('deviceName');
+                if (deviceNameEl) {
+                    deviceNameEl.textContent = '--';
+                }
             }
         }
         
@@ -686,13 +726,8 @@
                 case 'parametric': {
                     const centerHz = safeParseInt('peqFreq', 1000, MIN_FREQ, MAX_FREQ);
                     const gainDb = safeParseFloat('peqGain', 0, -12, 12);
+                    // Clamped to the slider's range, so Q is always positive
                     const q = safeParseFloat('peqQ', 1, 0.1, 10);
-
-                    // Validate Q factor is positive
-                    if (q <= 0) {
-                        log('Parametric EQ error: Q factor must be positive', 'error');
-                        return;
-                    }
 
                     cmd.preset = {
                         type: 'Parametric',
