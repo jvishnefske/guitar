@@ -599,7 +599,15 @@
         return result;
     }
 
+    // Upper bound on the fret count: the UI offers 19-24, but a typed value is
+    // not limited by the input's max attribute, and an extra digit would
+    // otherwise build millions of table rows and freeze the page.
+    const MAX_FRETS = 36;
+
     function allFretPositions(scaleLength, numFrets) {
+        if (!Number.isInteger(numFrets) || numFrets < 0 || numFrets > MAX_FRETS) {
+            throw new Error(`Number of frets must be a whole number between 0 and ${MAX_FRETS}`);
+        }
         const positions = [];
         for (let n = 0; n <= numFrets; n++) {
             positions.push({ fret: n, position: fretPosition(scaleLength, n) });
@@ -650,37 +658,40 @@
 
     // ============================================================
     // SVG GENERATORS
+    //
+    // A generator throws an Error when the specification cannot produce a
+    // valid template. It never returns a placeholder drawing: the same output
+    // is offered for download as a cutting template, so a failure has to be
+    // visible to the caller (the preview shows it, the downloads refuse).
     // ============================================================
+
+    function escapeXml(text) {
+        return String(text)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    // Preview-only placeholder for a specification that cannot be drawn.
+    function errorSVG(message) {
+        return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="100"><text x="10" y="50" fill="red">Error: ${escapeXml(message)}</text></svg>`;
+    }
 
     function generateFretboardSVG() {
         const fb = spec.fretboard;
         const neck = spec.neck;
 
-        // Validate inputs
         if (!fb || !neck) {
-            console.error('Missing fretboard or neck specification');
-            return '<svg><text x="10" y="30" fill="red">Error: Missing specification data</text></svg>';
+            throw new Error('Missing fretboard or neck specification');
         }
 
-        let frets;
-        try {
-            frets = allFretPositions(fb.scale_length, fb.num_frets);
-        } catch (e) {
-            console.error('Error calculating fret positions:', e.message);
-            return `<svg><text x="10" y="30" fill="red">Error: ${e.message}</text></svg>`;
-        }
-
-        if (!frets || frets.length === 0) {
-            console.error('No fret positions calculated');
-            return '<svg><text x="10" y="30" fill="red">Error: No fret positions</text></svg>';
-        }
-
+        const frets = allFretPositions(fb.scale_length, fb.num_frets);
         const fbLength = frets[frets.length - 1].position + fb.extension_beyond_last_fret;
 
-        // Guard against division by zero
-        if (fbLength <= 0) {
-            console.error('Fretboard length must be positive');
-            return '<svg><text x="10" y="30" fill="red">Error: Invalid fretboard length</text></svg>';
+        // widthAtDistance divides by the fretboard length
+        if (!(fbLength > 0)) {
+            throw new Error('Fretboard length must be positive');
         }
 
         function widthAtDistance(dist) {
@@ -844,36 +855,32 @@
         return generateStratocasterBodyPath();
     }
 
+    // Looks up a tremolo spacing by key; own keys only, so a stored value such
+    // as "constructor" is rejected instead of resolving to an inherited member.
+    function tremoloSpacingValue(key) {
+        if (!Object.prototype.hasOwnProperty.call(TREMOLO_SPACING, key)) {
+            throw new Error(`Unknown tremolo spacing: ${key}`);
+        }
+        return TREMOLO_SPACING[key].value;
+    }
+
     function generateBodySVG(view = 'top') {
         const body = spec.body;
 
-        // Validate body specification
         if (!body) {
-            console.error('Missing body specification');
-            return '<svg><text x="10" y="30" fill="red">Error: Missing body specification</text></svg>';
+            throw new Error('Missing body specification');
         }
-
-        if (typeof body.width !== 'number' || body.width <= 0) {
-            console.error('Invalid body width');
-            return '<svg><text x="10" y="30" fill="red">Error: Invalid body width</text></svg>';
+        if (typeof body.width !== 'number' || !(body.width > 0)) {
+            throw new Error('Body width must be a positive number');
         }
-
-        if (typeof body.length !== 'number' || body.length <= 0) {
-            console.error('Invalid body length');
-            return '<svg><text x="10" y="30" fill="red">Error: Invalid body length</text></svg>';
+        if (typeof body.length !== 'number' || !(body.length > 0)) {
+            throw new Error('Body length must be a positive number');
         }
 
         const margin = 30.0;
         const svgWidth = body.width + 2 * margin;
         const svgHeight = body.length + 2 * margin;
-
-        // Validate tremolo spacing lookup
-        const tremoloConfig = TREMOLO_SPACING[body.tremolo_spacing];
-        if (!tremoloConfig || typeof tremoloConfig.value !== 'number') {
-            console.error(`Invalid tremolo spacing type: ${body.tremolo_spacing}`);
-            return '<svg><text x="10" y="30" fill="red">Error: Invalid tremolo spacing configuration</text></svg>';
-        }
-        const tremoloSpacing = tremoloConfig.value;
+        const tremoloSpacing = tremoloSpacingValue(body.tremolo_spacing);
 
         let svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
@@ -952,20 +959,14 @@
     function generateNeckProfileSVG() {
         const neck = spec.neck;
 
-        // Validate neck specification
         if (!neck) {
-            console.error('Missing neck specification');
-            return '<svg><text x="10" y="30" fill="red">Error: Missing neck specification</text></svg>';
+            throw new Error('Missing neck specification');
         }
-
-        if (typeof neck.heel_width !== 'number' || neck.heel_width <= 0) {
-            console.error('Invalid heel width');
-            return '<svg><text x="10" y="30" fill="red">Error: Invalid heel width</text></svg>';
+        if (typeof neck.heel_width !== 'number' || !(neck.heel_width > 0)) {
+            throw new Error('Heel width must be a positive number');
         }
-
-        if (typeof neck.heel_thickness !== 'number' || neck.heel_thickness <= 0) {
-            console.error('Invalid heel thickness');
-            return '<svg><text x="10" y="30" fill="red">Error: Invalid heel thickness</text></svg>';
+        if (typeof neck.heel_thickness !== 'number' || !(neck.heel_thickness > 0)) {
+            throw new Error('Heel thickness must be a positive number');
         }
 
         const margin = 20.0;
@@ -1016,19 +1017,14 @@
             svg += `    <path class="cut" d="${profile.build()}"/>\n`;
 
             // Fretboard radius arc
+            // A radius smaller than the half-width has no real arc (sqrt of a
+            // negative number), so it is rejected rather than drawn as NaN.
             const radius = neck.fretboard_radius_nut;
-            if (typeof radius === 'number' && radius > 0) {
-                // Check if radius is large enough to avoid imaginary numbers
-                // hw must be <= radius for sqrt to be valid
-                if (hw <= radius) {
-                    const arcDrop = radius - Math.sqrt(radius * radius - hw * hw);
-                    svg += `    <path class="reference" d="M ${(-hw).toFixed(2)} ${yOffset.toFixed(2)} Q 0 ${(yOffset - arcDrop).toFixed(2)} ${hw.toFixed(2)} ${yOffset.toFixed(2)}"/>\n`;
-                } else {
-                    // Radius too small for this width - use a fallback flat line
-                    console.warn(`Fretboard radius (${radius}mm) is smaller than half-width (${hw}mm). Using flat reference line.`);
-                    svg += `    <line class="reference" x1="${(-hw).toFixed(2)}" y1="${yOffset.toFixed(2)}" x2="${hw.toFixed(2)}" y2="${yOffset.toFixed(2)}"/>\n`;
-                }
+            if (typeof radius !== 'number' || !(radius >= hw)) {
+                throw new Error(`Fretboard radius must be at least half the ${label.toLowerCase()} width (${hw.toFixed(2)} mm)`);
             }
+            const arcDrop = radius - Math.sqrt(radius * radius - hw * hw);
+            svg += `    <path class="reference" d="M ${(-hw).toFixed(2)} ${yOffset.toFixed(2)} Q 0 ${(yOffset - arcDrop).toFixed(2)} ${hw.toFixed(2)} ${yOffset.toFixed(2)}"/>\n`;
         });
 
         svg += `  </g>\n</svg>`;
@@ -1099,13 +1095,23 @@
                 fretboard: spec.fretboard,
                 body: {
                     ...spec.body,
-                    tremolo_spacing_mm: TREMOLO_SPACING[spec.body.tremolo_spacing].value
+                    tremolo_spacing_mm: tremoloSpacingValue(spec.body.tremolo_spacing)
                 },
                 headstock: spec.headstock
             },
             fret_positions: fretObj
         }, null, 2);
     }
+
+    // One entry per template: preview tab id / download type -> generator and
+    // export file name. Shared by the preview, the single downloads and the ZIP.
+    const SVG_TEMPLATES = {
+        fretboard: { filename: 'stratocaster_fretboard.svg', generate: () => generateFretboardSVG() },
+        body_top: { filename: 'stratocaster_body_top.svg', generate: () => generateBodySVG('top') },
+        body_back: { filename: 'stratocaster_body_back.svg', generate: () => generateBodySVG('back') },
+        neck: { filename: 'stratocaster_neck_profiles.svg', generate: () => generateNeckProfileSVG() },
+        headstock: { filename: 'stratocaster_headstock.svg', generate: () => generateHeadstockSVG() }
+    };
 
     // ============================================================
     // UI GENERATION
@@ -1341,26 +1347,18 @@
             frets = allFretPositions(spec.fretboard.scale_length, spec.fretboard.num_frets);
         } catch (e) {
             console.error('Error calculating fret positions:', e.message);
-            fretTableEl.innerHTML = `<h3>Fret Positions</h3><p style="color: var(--accent);">Error: ${e.message}</p>`;
-            return;
-        }
-
-        if (!frets || frets.length === 0) {
-            fretTableEl.innerHTML = '<h3>Fret Positions</h3><p>No fret positions available</p>';
+            fretTableEl.innerHTML = `<h3>Fret Positions</h3><p style="color: var(--accent);">Error: ${escapeXml(e.message)}</p>`;
             return;
         }
 
         let html = `<h3>Fret Positions</h3><table>
             <tr><th>Fret</th><th>From Nut</th><th>Remaining</th></tr>`;
 
+        // A fret position is always short of the scale length, so the
+        // remaining distance cannot go negative.
         frets.forEach(({ fret, position }) => {
-            const remaining = spec.fretboard.scale_length - position;
-            // Validate remaining distance is not negative
-            const remainingDisplay = remaining >= 0 ? remaining.toFixed(2) : '0.00';
-            if (remaining < 0) {
-                console.warn(`Fret ${fret} position (${position}mm) exceeds scale length (${spec.fretboard.scale_length}mm)`);
-            }
-            html += `<tr><td>${fret}</td><td>${position.toFixed(2)} mm</td><td>${remainingDisplay} mm</td></tr>`;
+            const remaining = (spec.fretboard.scale_length - position).toFixed(2);
+            html += `<tr><td>${fret}</td><td>${position.toFixed(2)} mm</td><td>${remaining} mm</td></tr>`;
         });
 
         html += '</table>';
@@ -1394,39 +1392,19 @@
             return;
         }
 
+        // An unknown tab (not reachable from the tab buttons) shows the fretboard.
+        const template = Object.prototype.hasOwnProperty.call(SVG_TEMPLATES, activeTab)
+            ? SVG_TEMPLATES[activeTab]
+            : SVG_TEMPLATES.fretboard;
+
         let svg;
         try {
-            switch (activeTab) {
-                case 'fretboard':
-                    svg = generateFretboardSVG();
-                    break;
-                case 'body_top':
-                    svg = generateBodySVG('top');
-                    break;
-                case 'body_back':
-                    svg = generateBodySVG('back');
-                    break;
-                case 'neck':
-                    svg = generateNeckProfileSVG();
-                    break;
-                case 'headstock':
-                    svg = generateHeadstockSVG();
-                    break;
-                default:
-                    console.warn(`Unknown tab: ${activeTab}, defaulting to fretboard`);
-                    svg = generateFretboardSVG();
-                    break;
-            }
+            svg = template.generate();
         } catch (e) {
             console.error('Error generating SVG:', e.message);
-            svg = `<svg width="400" height="100"><text x="10" y="50" fill="red">Error generating preview: ${e.message}</text></svg>`;
+            svg = errorSVG(e.message);
         }
-
-        if (svg) {
-            previewContainer.innerHTML = svg;
-        } else {
-            previewContainer.innerHTML = '<svg width="400" height="100"><text x="10" y="50" fill="red">Error: No SVG generated</text></svg>';
-        }
+        previewContainer.innerHTML = svg;
     }
 
     // ============================================================
@@ -1443,35 +1421,35 @@
         URL.revokeObjectURL(url);
     }
 
+    // Nothing is downloaded when the template cannot be generated: the user
+    // gets the reason instead of a file that looks like a cutting template.
     function downloadSVG(type) {
-        let svg, filename;
-        switch (type) {
-            case 'fretboard':
-                svg = generateFretboardSVG();
-                filename = 'stratocaster_fretboard.svg';
-                break;
-            case 'body_top':
-                svg = generateBodySVG('top');
-                filename = 'stratocaster_body_top.svg';
-                break;
-            case 'body_back':
-                svg = generateBodySVG('back');
-                filename = 'stratocaster_body_back.svg';
-                break;
-            case 'neck':
-                svg = generateNeckProfileSVG();
-                filename = 'stratocaster_neck_profiles.svg';
-                break;
-            case 'headstock':
-                svg = generateHeadstockSVG();
-                filename = 'stratocaster_headstock.svg';
-                break;
+        if (!Object.prototype.hasOwnProperty.call(SVG_TEMPLATES, type)) {
+            console.error(`Unknown template type: ${type}`);
+            return;
         }
-        downloadBlob(svg, filename, 'image/svg+xml');
+        const template = SVG_TEMPLATES[type];
+        let svg;
+        try {
+            svg = template.generate();
+        } catch (e) {
+            console.error(`Error generating ${template.filename}:`, e.message);
+            alert(`Cannot export ${template.filename}: ${e.message}`);
+            return;
+        }
+        downloadBlob(svg, template.filename, 'image/svg+xml');
     }
 
     function downloadJSON() {
-        downloadBlob(generateSpecJSON(), 'stratocaster_spec.json', 'application/json');
+        let json;
+        try {
+            json = generateSpecJSON();
+        } catch (e) {
+            console.error('Error generating spec JSON:', e.message);
+            alert(`Cannot export stratocaster_spec.json: ${e.message}`);
+            return;
+        }
+        downloadBlob(json, 'stratocaster_spec.json', 'application/json');
     }
 
     async function downloadAll() {
@@ -1479,6 +1457,7 @@
 
         // Dynamic import of JSZip from CDN
         if (typeof JSZip === 'undefined') {
+            let timeoutId;
             try {
                 const script = document.createElement('script');
                 script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
@@ -1489,7 +1468,7 @@
                 });
 
                 const timeoutPromise = new Promise((_, reject) => {
-                    setTimeout(() => reject(new Error('Timeout loading JSZip library')), SCRIPT_LOAD_TIMEOUT);
+                    timeoutId = setTimeout(() => reject(new Error('Timeout loading JSZip library')), SCRIPT_LOAD_TIMEOUT);
                 });
 
                 document.head.appendChild(script);
@@ -1504,54 +1483,45 @@
                 console.error('Error loading JSZip:', e.message);
                 alert(`Failed to download ZIP: ${e.message}. Please try downloading files individually.`);
                 return;
+            } finally {
+                clearTimeout(timeoutId);
             }
+        }
+
+        // Generate every file first. A file that cannot be generated is left
+        // out of the archive and named in a message, never dropped silently.
+        const files = Object.values(SVG_TEMPLATES).concat([
+            { filename: 'stratocaster_spec.json', generate: () => generateSpecJSON() }
+        ]);
+        const generated = [];
+        const failures = [];
+        for (const { filename, generate } of files) {
+            try {
+                generated.push({ filename, content: generate() });
+            } catch (e) {
+                console.error(`Error generating ${filename}:`, e.message);
+                failures.push(`${filename}: ${e.message}`);
+            }
+        }
+
+        if (generated.length === 0) {
+            alert(`Cannot create ZIP file, no template could be generated:\n${failures.join('\n')}`);
+            return;
         }
 
         try {
             const zip = new JSZip();
-
-            // Generate and add files with error handling
-            try {
-                zip.file('stratocaster_fretboard.svg', generateFretboardSVG());
-            } catch (e) {
-                console.error('Error generating fretboard SVG:', e.message);
-            }
-
-            try {
-                zip.file('stratocaster_body_top.svg', generateBodySVG('top'));
-            } catch (e) {
-                console.error('Error generating body top SVG:', e.message);
-            }
-
-            try {
-                zip.file('stratocaster_body_back.svg', generateBodySVG('back'));
-            } catch (e) {
-                console.error('Error generating body back SVG:', e.message);
-            }
-
-            try {
-                zip.file('stratocaster_neck_profiles.svg', generateNeckProfileSVG());
-            } catch (e) {
-                console.error('Error generating neck profile SVG:', e.message);
-            }
-
-            try {
-                zip.file('stratocaster_headstock.svg', generateHeadstockSVG());
-            } catch (e) {
-                console.error('Error generating headstock SVG:', e.message);
-            }
-
-            try {
-                zip.file('stratocaster_spec.json', generateSpecJSON());
-            } catch (e) {
-                console.error('Error generating spec JSON:', e.message);
-            }
-
+            generated.forEach(({ filename, content }) => zip.file(filename, content));
             const content = await zip.generateAsync({ type: 'blob' });
             downloadBlob(content, 'stratocaster_templates.zip', 'application/zip');
         } catch (e) {
             console.error('Error creating ZIP file:', e.message);
             alert(`Failed to create ZIP file: ${e.message}`);
+            return;
+        }
+
+        if (failures.length > 0) {
+            alert(`The ZIP file is incomplete. Not included:\n${failures.join('\n')}`);
         }
     }
 
