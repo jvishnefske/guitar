@@ -189,8 +189,10 @@ function parsePage(htmlPath) {
     }
     const markup = html.slice(0, external[0].index);
     const elements = [];
-    for (const tag of markup.matchAll(/<(\w+)((?:[^<>"]|"[^"]*")*)>/g)) {
-        const attrs = parseAttributes(tag[2]);
+    // A tag name, then (after whitespace) characters outside quotes or whole
+    // quoted values; every character has one way to match, so no backtracking.
+    for (const tag of markup.matchAll(/<(\w+)(\s(?:[^<>"]|"[^"]*")*)?>/g)) {
+        const attrs = parseAttributes(tag[2] ?? '');
         if (attrs.id) {
             elements.push({ tagName: tag[1], attrs });
         }
