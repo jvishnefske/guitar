@@ -1,9 +1,115 @@
 // Script of docs/index.html, the parametric Stratocaster CAD generator.
 //
-// A classic script that defines one global, guitarCadPage. The page calls it
-// with its window; everything the script takes from the browser comes
-// from that window (JSZip is looked up there when it is needed, since the
-// page may load it later), so web-tests/ runs it against a fake one.
+// A classic script: it defines a few pure helpers and the factory
+// guitarCadPage, which the page calls with its window. Everything the page
+// code takes from the browser comes from that window (JSZip is looked up
+// there when it is needed, since the page may load it later), so web-tests/
+// runs it against a fake one.
+
+// Pure helpers that need nothing from the page; guitarCadPage also puts them
+// on window with its own functions.
+
+function fretPosition(scaleLength, fretNumber) {
+    if (typeof scaleLength !== 'number' || Number.isNaN(scaleLength)) {
+        throw new TypeError('Scale length must be a valid number');
+    }
+    if (scaleLength <= 0) {
+        throw new Error('Scale length must be positive');
+    }
+    if (typeof fretNumber !== 'number' || Number.isNaN(fretNumber)) {
+        throw new TypeError('Fret number must be a valid number');
+    }
+    if (fretNumber < 0) {
+        throw new Error('Fret number must be non-negative');
+    }
+    if (!Number.isInteger(fretNumber)) {
+        throw new TypeError('Fret number must be an integer');
+    }
+    if (fretNumber === 0) return 0.0;
+
+    const ratio = Math.pow(2.0, fretNumber / 12.0);
+    // ratio will always be >= 1 for fretNumber >= 0, so division is safe
+    const result = Math.round((scaleLength * (1.0 - 1.0 / ratio)) * 100) / 100;
+
+    if (!Number.isFinite(result)) {
+        throw new RangeError(`Invalid fret position calculated for fret ${fretNumber}`);
+    }
+
+    return result;
+}
+
+function escapeXml(text) {
+    return String(text)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+}
+
+function createParamRow(label, id, value, unit = 'mm', min = 0, max = 1000, step = 0.1) {
+    return `
+        <div class="param-row">
+            <label for="${id}">${label}<span class="unit">${unit}</span></label>
+            <input type="number" id="${id}" value="${value}" min="${min}" max="${max}" step="${step}">
+        </div>
+    `;
+}
+
+function createCheckboxRow(label, id, checked) {
+    return `
+        <div class="checkbox-row">
+            <input type="checkbox" id="${id}" ${checked ? 'checked' : ''}>
+            <label for="${id}">${label}</label>
+        </div>
+    `;
+}
+
+// True for a positive number; false for zero, negatives and NaN alike, which
+// is why the checks below say `!isPositive(x)` rather than `x <= 0`.
+function isPositive(value) {
+    return value > 0;
+}
+
+// True when value >= minimum; false when either is NaN.
+function isAtLeast(value, minimum) {
+    return value >= minimum;
+}
+
+// Fretboard fret slots: one line per fret after the nut, as wide as the
+// fretboard at that fret (widthAt gives the full width at a distance).
+function fretSlotsSVG(frets, widthAt) {
+    let svg = '';
+    for (const { fret, position } of frets.slice(1)) {
+        const w = widthAt(position) / 2;
+        svg += `    <line class="fret-slot" x1="${position.toFixed(2)}" y1="${(-w).toFixed(2)}" x2="${position.toFixed(2)}" y2="${w.toFixed(2)}" data-fret="${fret}"/>\n`;
+    }
+    return svg;
+}
+
+// Fretboard side dots, centred between a fret and the one before it; a
+// double-dot fret gets two dots a quarter of the width off the centreline.
+function inlaysSVG(fb, frets, widthAt) {
+    const dotRadius = 3.0;
+    let svg = '';
+    for (const fretNum of fb.side_dot_positions) {
+        if (fretNum <= fb.num_frets) {
+            const posPrev = fretNum > 0 ? frets[fretNum - 1].position : 0;
+            const posCurr = frets[fretNum].position;
+            const centerX = (posPrev + posCurr) / 2;
+            const w = widthAt(centerX);
+
+            if (fb.double_dot_positions.includes(fretNum)) {
+                const yOffset = w / 4;
+                svg += `    <circle class="inlay" cx="${centerX.toFixed(2)}" cy="${(-yOffset).toFixed(2)}" r="${dotRadius.toFixed(1)}"/>\n`;
+                svg += `    <circle class="inlay" cx="${centerX.toFixed(2)}" cy="${yOffset.toFixed(2)}" r="${dotRadius.toFixed(1)}"/>\n`;
+            } else {
+                svg += `    <circle class="inlay" cx="${centerX.toFixed(2)}" cy="0" r="${dotRadius.toFixed(1)}"/>\n`;
+            }
+        }
+    }
+    return svg;
+}
+
 globalThis.guitarCadPage = function guitarCadPage(window) {
     const { document, console, alert, confirm, prompt, setTimeout, clearTimeout, Blob, URL } = window;
 
@@ -79,7 +185,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     };
 
     // Current specification (mutable, loaded from localStorage or defaults)
-    let spec = JSON.parse(JSON.stringify(DEFAULT_SPEC));
+    let spec = structuredClone(DEFAULT_SPEC);
 
     // Options for rendering
     let renderOptions = {
@@ -114,7 +220,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
             const savedSpec = window.localStorage.getItem(STORAGE_KEY_SPEC);
             if (savedSpec) {
                 const parsed = JSON.parse(savedSpec);
-                spec = deepMerge(JSON.parse(JSON.stringify(DEFAULT_SPEC)), parsed);
+                spec = deepMerge(structuredClone(DEFAULT_SPEC), parsed);
             }
             const savedOptions = window.localStorage.getItem(STORAGE_KEY_OPTIONS);
             if (savedOptions) {
@@ -141,17 +247,18 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
         try {
             const presets = window.localStorage.getItem(STORAGE_KEY_PRESETS);
             return presets ? JSON.parse(presets) : [];
-        } catch (e) {
+        } catch {
+            // Unreadable storage or a corrupt preset list: start with no presets.
             return [];
         }
     }
 
     function savePreset(name) {
-        if (!name || !name.trim()) return false;
+        if (!name?.trim()) return false;
         try {
             const presets = getPresetList();
             const existing = presets.findIndex(p => p.name === name);
-            const preset = { name: name.trim(), spec: JSON.parse(JSON.stringify(spec)), options: JSON.parse(JSON.stringify(renderOptions)) };
+            const preset = { name: name.trim(), spec: structuredClone(spec), options: structuredClone(renderOptions) };
             if (existing >= 0) {
                 presets[existing] = preset;
             } else {
@@ -170,7 +277,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
             const presets = getPresetList();
             const preset = presets.find(p => p.name === name);
             if (preset) {
-                spec = deepMerge(JSON.parse(JSON.stringify(DEFAULT_SPEC)), preset.spec);
+                spec = deepMerge(structuredClone(DEFAULT_SPEC), preset.spec);
                 if (preset.options) {
                     renderOptions = preset.options;
                 }
@@ -190,13 +297,14 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
             const filtered = presets.filter(p => p.name !== name);
             window.localStorage.setItem(STORAGE_KEY_PRESETS, JSON.stringify(filtered));
             return true;
-        } catch (e) {
+        } catch {
+            // Storage refused the write; the caller reports the failure.
             return false;
         }
     }
 
     function resetToDefaults() {
-        spec = JSON.parse(JSON.stringify(DEFAULT_SPEC));
+        spec = structuredClone(DEFAULT_SPEC);
         renderOptions = { include_fret_slots: true, include_inlays: true, body_view: 'top' };
         saveToLocalStorage();
     }
@@ -205,34 +313,6 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     // MATH UTILITIES
     // ============================================================
 
-    function fretPosition(scaleLength, fretNumber) {
-        if (typeof scaleLength !== 'number' || isNaN(scaleLength)) {
-            throw new Error('Scale length must be a valid number');
-        }
-        if (scaleLength <= 0) {
-            throw new Error('Scale length must be positive');
-        }
-        if (typeof fretNumber !== 'number' || isNaN(fretNumber)) {
-            throw new Error('Fret number must be a valid number');
-        }
-        if (fretNumber < 0) {
-            throw new Error('Fret number must be non-negative');
-        }
-        if (!Number.isInteger(fretNumber)) {
-            throw new Error('Fret number must be an integer');
-        }
-        if (fretNumber === 0) return 0.0;
-
-        const ratio = Math.pow(2.0, fretNumber / 12.0);
-        // ratio will always be >= 1 for fretNumber >= 0, so division is safe
-        const result = Math.round((scaleLength * (1.0 - 1.0 / ratio)) * 100) / 100;
-
-        if (isNaN(result) || !isFinite(result)) {
-            throw new Error(`Invalid fret position calculated for fret ${fretNumber}`);
-        }
-
-        return result;
-    }
 
     // Upper bound on the fret count: the UI offers 19-24, but a typed value is
     // not limited by the input's max attribute, and an extra digit would
@@ -255,9 +335,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     // ============================================================
 
     class SVGPath {
-        constructor() {
-            this.commands = [];
-        }
+        commands = [];
 
         moveTo(x, y) {
             this.commands.push(`M ${x.toFixed(3)} ${y.toFixed(3)}`);
@@ -300,13 +378,6 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     // visible to the caller (the preview shows it, the downloads refuse).
     // ============================================================
 
-    function escapeXml(text) {
-        return String(text)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-    }
 
     // Preview-only placeholder for a specification that cannot be drawn.
     function errorSVG(message) {
@@ -322,10 +393,10 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
         }
 
         const frets = allFretPositions(fb.scale_length, fb.num_frets);
-        const fbLength = frets[frets.length - 1].position + fb.extension_beyond_last_fret;
+        const fbLength = frets.at(-1).position + fb.extension_beyond_last_fret;
 
         // widthAtDistance divides by the fretboard length
-        if (!(fbLength > 0)) {
+        if (!isPositive(fbLength)) {
             throw new Error('Fretboard length must be positive');
         }
 
@@ -366,32 +437,12 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
 
         // Fret slots
         if (renderOptions.include_fret_slots) {
-            for (let i = 1; i < frets.length; i++) {
-                const { fret, position } = frets[i];
-                const w = widthAtDistance(position) / 2;
-                svg += `    <line class="fret-slot" x1="${position.toFixed(2)}" y1="${(-w).toFixed(2)}" x2="${position.toFixed(2)}" y2="${w.toFixed(2)}" data-fret="${fret}"/>\n`;
-            }
+            svg += fretSlotsSVG(frets, widthAtDistance);
         }
 
         // Inlays
         if (renderOptions.include_inlays) {
-            const dotRadius = 3.0;
-            for (const fretNum of fb.side_dot_positions) {
-                if (fretNum <= fb.num_frets) {
-                    const posPrev = fretNum > 0 ? frets[fretNum - 1].position : 0;
-                    const posCurr = frets[fretNum].position;
-                    const centerX = (posPrev + posCurr) / 2;
-                    const w = widthAtDistance(centerX);
-
-                    if (fb.double_dot_positions.includes(fretNum)) {
-                        const yOffset = w / 4;
-                        svg += `    <circle class="inlay" cx="${centerX.toFixed(2)}" cy="${(-yOffset).toFixed(2)}" r="${dotRadius.toFixed(1)}"/>\n`;
-                        svg += `    <circle class="inlay" cx="${centerX.toFixed(2)}" cy="${yOffset.toFixed(2)}" r="${dotRadius.toFixed(1)}"/>\n`;
-                    } else {
-                        svg += `    <circle class="inlay" cx="${centerX.toFixed(2)}" cy="0" r="${dotRadius.toFixed(1)}"/>\n`;
-                    }
-                }
-            }
+            svg += inlaysSVG(fb, frets, widthAtDistance);
         }
 
         svg += `  </g>\n</svg>`;
@@ -493,7 +544,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     // Looks up a tremolo spacing by key; own keys only, so a stored value such
     // as "constructor" is rejected instead of resolving to an inherited member.
     function tremoloSpacingValue(key) {
-        if (!Object.prototype.hasOwnProperty.call(TREMOLO_SPACING, key)) {
+        if (!Object.hasOwn(TREMOLO_SPACING, key)) {
             throw new Error(`Unknown tremolo spacing: ${key}`);
         }
         return TREMOLO_SPACING[key].value;
@@ -505,10 +556,10 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
         if (!body) {
             throw new Error('Missing body specification');
         }
-        if (typeof body.width !== 'number' || !(body.width > 0)) {
+        if (typeof body.width !== 'number' || !isPositive(body.width)) {
             throw new Error('Body width must be a positive number');
         }
-        if (typeof body.length !== 'number' || !(body.length > 0)) {
+        if (typeof body.length !== 'number' || !isPositive(body.length)) {
             throw new Error('Body length must be a positive number');
         }
 
@@ -545,7 +596,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
             const pl = body.neck_pickup_length;
             const pw = body.neck_pickup_width;
             pickupYPositions.forEach((py, i) => {
-                const angle = i === 0 ? 0 : (i === 1 ? 3 : 5);
+                const angle = [0, 3, 5][i];
                 if (angle) {
                     svg += `    <g transform="translate(0, ${py}) rotate(${angle})">\n`;
                     svg += `      <rect class="pocket" x="${(-pl/2).toFixed(2)}" y="${(-pw/2).toFixed(2)}" width="${pl.toFixed(2)}" height="${pw.toFixed(2)}" rx="2"/>\n`;
@@ -597,10 +648,10 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
         if (!neck) {
             throw new Error('Missing neck specification');
         }
-        if (typeof neck.heel_width !== 'number' || !(neck.heel_width > 0)) {
+        if (typeof neck.heel_width !== 'number' || !isPositive(neck.heel_width)) {
             throw new Error('Heel width must be a positive number');
         }
-        if (typeof neck.heel_thickness !== 'number' || !(neck.heel_thickness > 0)) {
+        if (typeof neck.heel_thickness !== 'number' || !isPositive(neck.heel_thickness)) {
             throw new Error('Heel thickness must be a positive number');
         }
 
@@ -655,7 +706,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
             // A radius smaller than the half-width has no real arc (sqrt of a
             // negative number), so it is rejected rather than drawn as NaN.
             const radius = neck.fretboard_radius_nut;
-            if (typeof radius !== 'number' || !(radius >= hw)) {
+            if (typeof radius !== 'number' || !isAtLeast(radius, hw)) {
                 throw new Error(`Fretboard radius must be at least half the ${label.toLowerCase()} width (${hw.toFixed(2)} mm)`);
             }
             const arcDrop = radius - Math.sqrt(radius * radius - hw * hw);
@@ -752,14 +803,6 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     // UI GENERATION
     // ============================================================
 
-    function createParamRow(label, id, value, unit = 'mm', min = 0, max = 1000, step = 0.1) {
-        return `
-            <div class="param-row">
-                <label for="${id}">${label}<span class="unit">${unit}</span></label>
-                <input type="number" id="${id}" value="${value}" min="${min}" max="${max}" step="${step}">
-            </div>
-        `;
-    }
 
     function createSelectRow(label, id, options, selected) {
         const optionsHtml = Object.entries(options).map(([key, opt]) => 
@@ -773,14 +816,6 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
         `;
     }
 
-    function createCheckboxRow(label, id, checked) {
-        return `
-            <div class="checkbox-row">
-                <input type="checkbox" id="${id}" ${checked ? 'checked' : ''}>
-                <label for="${id}">${label}</label>
-            </div>
-        `;
-    }
 
     function renderSidebar() {
         const sidebar = document.getElementById('sidebar');
@@ -791,7 +826,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
 
         sidebar.innerHTML = `
             <div class="logo">
-                <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
                 <h1>Strat CAD Generator</h1>
             </div>
 
@@ -909,7 +944,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     }
 
     function handleParamChange(e) {
-        if (!e || !e.target) {
+        if (!e?.target) {
             console.error('Invalid event in handleParamChange');
             return;
         }
@@ -923,8 +958,8 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
         if (e.target.type === 'checkbox') {
             value = e.target.checked;
         } else if (e.target.type === 'number') {
-            const parsed = parseFloat(e.target.value);
-            if (isNaN(parsed)) {
+            const parsed = Number.parseFloat(e.target.value);
+            if (Number.isNaN(parsed)) {
                 console.warn(`Invalid number value for ${id}: "${e.target.value}"`);
                 return; // Don't update with NaN values
             }
@@ -1028,7 +1063,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
         }
 
         // An unknown tab (not reachable from the tab buttons) shows the fretboard.
-        const template = Object.prototype.hasOwnProperty.call(SVG_TEMPLATES, activeTab)
+        const template = Object.hasOwn(SVG_TEMPLATES, activeTab)
             ? SVG_TEMPLATES[activeTab]
             : SVG_TEMPLATES.fretboard;
 
@@ -1059,7 +1094,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     // Nothing is downloaded when the template cannot be generated: the user
     // gets the reason instead of a file that looks like a cutting template.
     function downloadSVG(type) {
-        if (!Object.prototype.hasOwnProperty.call(SVG_TEMPLATES, type)) {
+        if (!Object.hasOwn(SVG_TEMPLATES, type)) {
             console.error(`Unknown template type: ${type}`);
             return;
         }
@@ -1174,7 +1209,7 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
 
     function promptSavePreset() {
         const name = prompt('Enter a name for this design:');
-        if (name && name.trim()) {
+        if (name?.trim()) {
             if (savePreset(name.trim())) {
                 updatePresetDropdown();
                 alert(`Design "${name.trim()}" saved!`);
@@ -1234,6 +1269,10 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     // Every top-level function is a property of window, as it was when this
     // was an inline classic script (inline event handlers call them).
     Object.assign(window, {
+        isPositive,
+        isAtLeast,
+        fretSlotsSVG,
+        inlaysSVG,
         saveToLocalStorage,
         loadFromLocalStorage,
         deepMerge,

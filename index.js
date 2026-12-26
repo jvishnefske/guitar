@@ -43,11 +43,7 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
 
                 const deviceName = device.name || 'Unknown Device';
                 log(`Found device: ${deviceName}`);
-
-                const deviceNameEl = document.getElementById('deviceName');
-                if (deviceNameEl) {
-                    deviceNameEl.textContent = deviceName;
-                }
+                showDeviceName(deviceName);
 
                 device.addEventListener('gattserverdisconnected', onDisconnected);
 
@@ -87,29 +83,38 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
                 await sendCommand({ type: 'GetStatus' });
 
             } catch (error) {
-                const errorMessage = error && error.message ? error.message : 'Unknown connection error';
-                log(`Error: ${errorMessage}`, 'error');
+                resetAfterFailedConnection(error);
+            }
+        }
 
-                // Reset state on error. A failure after the GATT connection was
-                // opened (missing service or characteristic, notifications
-                // refused) would otherwise leave the link up with nothing left
-                // to disconnect it, so it is dropped before the device is forgotten.
-                const failedDevice = device;
-                device = null;
-                server = null;
-                controlChar = null;
-                statusChar = null;
-                if (failedDevice) {
-                    failedDevice.removeEventListener('gattserverdisconnected', onDisconnected);
-                    if (failedDevice.gatt && failedDevice.gatt.connected) {
-                        failedDevice.gatt.disconnect();
-                    }
-                }
-                const deviceNameEl = document.getElementById('deviceName');
-                if (deviceNameEl) {
-                    deviceNameEl.textContent = '--';
+        function showDeviceName(name) {
+            const deviceNameEl = document.getElementById('deviceName');
+            if (deviceNameEl) {
+                deviceNameEl.textContent = name;
+            }
+        }
+
+        // Reports a failed connection attempt and resets the state. A failure
+        // after the GATT connection was opened (missing service or
+        // characteristic, notifications refused) would otherwise leave the
+        // link up with nothing left to disconnect it, so it is dropped before
+        // the device is forgotten.
+        function resetAfterFailedConnection(error) {
+            const errorMessage = error?.message ? error.message : 'Unknown connection error';
+            log(`Error: ${errorMessage}`, 'error');
+
+            const failedDevice = device;
+            device = null;
+            server = null;
+            controlChar = null;
+            statusChar = null;
+            if (failedDevice) {
+                failedDevice.removeEventListener('gattserverdisconnected', onDisconnected);
+                if (failedDevice.gatt?.connected) {
+                    failedDevice.gatt.disconnect();
                 }
             }
+            showDeviceName('--');
         }
         
         function onConnected() {
@@ -137,14 +142,14 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
         }
         
         async function disconnectBLE() {
-            if (device && device.gatt.connected) {
+            if (device?.gatt.connected) {
                 device.gatt.disconnect();
             }
         }
         
         // Status updates
         function onStatusUpdate(event) {
-            if (!event || !event.target || !event.target.value) {
+            if (!event?.target?.value) {
                 log('Received empty status update', 'error');
                 return;
             }
@@ -163,8 +168,9 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
                 } else {
                     log('Received invalid status format', 'error');
                 }
-            } catch (e) {
-                // Binary format - would need postcard decoder
+            } catch {
+                // Not JSON: the binary (postcard) format, which this page
+                // cannot decode yet, so it only notes that an update came.
                 log('Received status update (binary)', 'info');
             }
         }
@@ -190,7 +196,7 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
                 streamingStatusEl.textContent = status.headphone_streaming === true ? 'Streaming' : 'Idle';
             }
             if (latencyStatusEl) {
-                const latency = typeof status.latency_ms === 'number' && !isNaN(status.latency_ms)
+                const latency = typeof status.latency_ms === 'number' && !Number.isNaN(status.latency_ms)
                     ? status.latency_ms
                     : '--';
                 latencyStatusEl.textContent = `${latency} ms`;
@@ -216,11 +222,11 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
         }
         
         // Volume control
-        function updateVolume(value) {
+        async function updateVolume(value) {
             const volumeValueEl = document.getElementById('volumeValue');
-            const parsedValue = parseInt(value, 10);
+            const parsedValue = Number.parseInt(value, 10);
 
-            if (isNaN(parsedValue)) {
+            if (Number.isNaN(parsedValue)) {
                 log('Invalid volume value', 'error');
                 return;
             }
@@ -231,7 +237,7 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
             if (volumeValueEl) {
                 volumeValueEl.textContent = `${clampedValue}%`;
             }
-            sendCommand({ type: 'SetVolume', value: clampedValue });
+            await sendCommand({ type: 'SetVolume', value: clampedValue });
         }
         
         // Filter controls
@@ -315,8 +321,8 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
                 log(`Element '${elementId}' not found`, 'error');
                 return defaultValue;
             }
-            const value = parseInt(el.value, 10);
-            if (isNaN(value)) {
+            const value = Number.parseInt(el.value, 10);
+            if (Number.isNaN(value)) {
                 log(`Invalid value for '${elementId}'`, 'error');
                 return defaultValue;
             }
@@ -330,15 +336,15 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
                 log(`Element '${elementId}' not found`, 'error');
                 return defaultValue;
             }
-            const value = parseFloat(el.value);
-            if (isNaN(value)) {
+            const value = Number.parseFloat(el.value);
+            if (Number.isNaN(value)) {
                 log(`Invalid value for '${elementId}'`, 'error');
                 return defaultValue;
             }
             return Math.max(min, Math.min(max, value));
         }
 
-        function applyFilter() {
+        async function applyFilter() {
             const presetEl = document.getElementById('filterPreset');
             if (!presetEl) {
                 log('Filter preset selector not found', 'error');
@@ -402,7 +408,7 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
                     return;
             }
 
-            sendCommand(cmd);
+            await sendCommand(cmd);
         }
         
         // Bluetooth headphone discovery
@@ -423,6 +429,8 @@ globalThis.guitarControlPage = function guitarControlPage(window) {
         // was an inline classic script (inline event handlers call them).
         Object.assign(window, {
             log,
+            showDeviceName,
+            resetAfterFailedConnection,
             connectBLE,
             onConnected,
             onDisconnected,

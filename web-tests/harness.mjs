@@ -44,6 +44,16 @@ class FakeClassList {
 }
 
 export class FakeElement {
+    textContent = '';
+    innerHTML = '';
+    disabled = false;
+    checked = false;
+    children = [];
+    listeners = new Map();
+    clicks = 0;
+    scrollTop = 0;
+    scrollHeight = 0;
+
     constructor(tagName, attrs = {}) {
         this.tagName = tagName;
         this.id = attrs.id ?? '';
@@ -51,15 +61,6 @@ export class FakeElement {
         this.value = attrs.value ?? '';
         this.className = attrs.class ?? '';
         this.classList = new FakeClassList((attrs.class ?? '').split(/\s+/).filter(Boolean));
-        this.textContent = '';
-        this.innerHTML = '';
-        this.disabled = false;
-        this.checked = false;
-        this.children = [];
-        this.listeners = new Map();
-        this.clicks = 0;
-        this.scrollTop = 0;
-        this.scrollHeight = 0;
     }
     appendChild(child) {
         this.children.push(child);
@@ -88,12 +89,11 @@ export class FakeElement {
 }
 
 class FakeDocument {
-    constructor() {
-        this.elements = new Map();
-        this.created = [];
-        this.listeners = new Map();
-        this.head = new FakeElement('head');
-    }
+    elements = new Map();
+    created = [];
+    listeners = new Map();
+    head = new FakeElement('head');
+
     getElementById(id) {
         return this.elements.get(id) ?? null;
     }
@@ -105,8 +105,8 @@ class FakeDocument {
     // Supports a list of tag names only ("input, select"). Elements a page
     // renders through innerHTML are not modelled; a test adds them with add().
     querySelectorAll(selector) {
-        const tagNames = selector.split(',').map((name) => name.trim());
-        return [...this.elements.values()].filter((element) => tagNames.includes(element.tagName));
+        const tagNames = new Set(selector.split(',').map((name) => name.trim()));
+        return [...this.elements.values()].filter((element) => tagNames.has(element.tagName));
     }
     addEventListener(type, listener) {
         if (!this.listeners.has(type)) {
@@ -130,10 +130,9 @@ class FakeDocument {
 }
 
 class FakeStorage {
-    constructor() {
-        this.items = new Map();
-        this.failWrites = false;
-    }
+    items = new Map();
+    failWrites = false;
+
     getItem(key) {
         return this.items.has(key) ? this.items.get(key) : null;
     }
@@ -147,11 +146,10 @@ class FakeStorage {
 
 // Manual timers: a test fires a pending timeout itself instead of waiting.
 class FakeTimers {
-    constructor() {
-        this.nextId = 1;
-        this.pending = new Map();
-        this.cleared = [];
-    }
+    nextId = 1;
+    pending = new Map();
+    cleared = [];
+
     setTimeout(callback, delay) {
         const id = this.nextId++;
         this.pending.set(id, { callback, delay });
@@ -191,7 +189,7 @@ function parsePage(htmlPath) {
     }
     const markup = html.slice(0, external[0].index);
     const elements = [];
-    for (const tag of markup.matchAll(/<(\w+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*\/?>/g)) {
+    for (const tag of markup.matchAll(/<(\w+)((?:[^<>"]|"[^"]*")*)>/g)) {
         const attrs = parseAttributes(tag[2]);
         if (attrs.id) {
             elements.push({ tagName: tag[1], attrs });
@@ -210,7 +208,7 @@ function pageFactory(scriptPath, factoryName) {
     require(scriptPath);
     const factory = globalThis[factoryName];
     if (typeof factory !== 'function') {
-        throw new Error(`${scriptPath} does not define ${factoryName}`);
+        throw new TypeError(`${scriptPath} does not define ${factoryName}`);
     }
     return factory;
 }
@@ -281,8 +279,8 @@ export function loadPage(relativeHtmlPath, options = {}) {
     };
 }
 
-// Copies a value out of the page's realm so it can be compared with
-// assert.deepStrictEqual (which also compares prototypes).
+// Copies a value into plain objects and arrays (no class prototypes), so it
+// can be compared with assert.deepStrictEqual, which also compares prototypes.
 export function plain(value) {
-    return JSON.parse(JSON.stringify(value));
+    return structuredClone(value);
 }
