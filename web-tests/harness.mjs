@@ -1,11 +1,12 @@
-// Test harness for the two single-file web pages (index.html, docs/index.html).
+// Test harness for the two web pages (index.html, docs/index.html).
 //
-// The pages keep their JavaScript inline, so there is no module to import.
-// The harness takes the page's one inline <script>, writes it unchanged to
-// target/web-tests/ and runs it in a fresh `node:vm` context against a small
-// fake DOM. Running it from a real file is what lets `node --test
-// --experimental-test-coverage` measure it; line N of the extracted file is
-// line N + `lineOffset` of the HTML page.
+// Each page loads one classic script file (index.js, docs/index.js) that
+// defines a single global factory, and then calls it with its window in a
+// one-line inline <script> (`guitarControlPage(window);`). The harness checks
+// that shape, loads the script file with require() (so `node --test
+// --experimental-test-coverage` measures the real source file), and calls the
+// factory with a fake window for every page it loads. Nothing is evaluated
+// from a string.
 //
 // The fake DOM is deliberately small: elements are created for every `id`
 // found in the page's static markup (so a script that refers to an element the
@@ -14,11 +15,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OUT_DIR = path.join(ROOT, 'target', 'web-tests');
+const require = createRequire(import.meta.url);
 
 class FakeClassList {
     constructor(initial) {
@@ -43,6 +44,16 @@ class FakeClassList {
 }
 
 export class FakeElement {
+    textContent = '';
+    innerHTML = '';
+    disabled = false;
+    checked = false;
+    children = [];
+    listeners = new Map();
+    clicks = 0;
+    scrollTop = 0;
+    scrollHeight = 0;
+
     constructor(tagName, attrs = {}) {
         this.tagName = tagName;
         this.id = attrs.id ?? '';
@@ -50,15 +61,6 @@ export class FakeElement {
         this.value = attrs.value ?? '';
         this.className = attrs.class ?? '';
         this.classList = new FakeClassList((attrs.class ?? '').split(/\s+/).filter(Boolean));
-        this.textContent = '';
-        this.innerHTML = '';
-        this.disabled = false;
-        this.checked = false;
-        this.children = [];
-        this.listeners = new Map();
-        this.clicks = 0;
-        this.scrollTop = 0;
-        this.scrollHeight = 0;
     }
     appendChild(child) {
         this.children.push(child);
@@ -87,12 +89,11 @@ export class FakeElement {
 }
 
 class FakeDocument {
-    constructor() {
-        this.elements = new Map();
-        this.created = [];
-        this.listeners = new Map();
-        this.head = new FakeElement('head');
-    }
+    elements = new Map();
+    created = [];
+    listeners = new Map();
+    head = new FakeElement('head');
+
     getElementById(id) {
         return this.elements.get(id) ?? null;
     }
@@ -104,8 +105,8 @@ class FakeDocument {
     // Supports a list of tag names only ("input, select"). Elements a page
     // renders through innerHTML are not modelled; a test adds them with add().
     querySelectorAll(selector) {
-        const tagNames = selector.split(',').map((name) => name.trim());
-        return [...this.elements.values()].filter((element) => tagNames.includes(element.tagName));
+        const tagNames = new Set(selector.split(',').map((name) => name.trim()));
+        return [...this.elements.values()].filter((element) => tagNames.has(element.tagName));
     }
     addEventListener(type, listener) {
         if (!this.listeners.has(type)) {
@@ -129,10 +130,9 @@ class FakeDocument {
 }
 
 class FakeStorage {
-    constructor() {
-        this.items = new Map();
-        this.failWrites = false;
-    }
+    items = new Map();
+    failWrites = false;
+
     getItem(key) {
         return this.items.has(key) ? this.items.get(key) : null;
     }
@@ -146,11 +146,10 @@ class FakeStorage {
 
 // Manual timers: a test fires a pending timeout itself instead of waiting.
 class FakeTimers {
-    constructor() {
-        this.nextId = 1;
-        this.pending = new Map();
-        this.cleared = [];
-    }
+    nextId = 1;
+    pending = new Map();
+    cleared = [];
+
     setTimeout(callback, delay) {
         const id = this.nextId++;
         this.pending.set(id, { callback, delay });
@@ -175,57 +174,61 @@ function parseAttributes(text) {
     return attrs;
 }
 
-// Returns the page's inline script and the static elements that carry an id.
+// Returns the page's script file, the factory its inline <script> calls, and
+// the static elements that carry an id.
 function parsePage(htmlPath) {
     const html = fs.readFileSync(htmlPath, 'utf8');
-    if (/<script[^>]+src=/.test(html)) {
-        throw new Error(`${htmlPath}: external scripts are not supported by the harness`);
+    const external = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)];
+    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    if (external.length !== 1 || inline.length !== 1 || (html.match(/<script/g) ?? []).length !== 2) {
+        throw new Error(`${htmlPath}: expected one <script src> and one inline <script>`);
     }
-    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    if (scripts.length !== 1) {
-        throw new Error(`${htmlPath}: expected exactly one inline <script>, found ${scripts.length}`);
+    const call = /^(\w+)\(window\);$/.exec(inline[0][1]);
+    if (call === null || inline[0].index < external[0].index) {
+        throw new Error(`${htmlPath}: the inline <script> must only call the factory with window, after the script file`);
     }
-    const markup = html.slice(0, scripts[0].index);
+    const markup = html.slice(0, external[0].index);
     const elements = [];
-    for (const tag of markup.matchAll(/<(\w+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*\/?>/g)) {
-        const attrs = parseAttributes(tag[2]);
+    // A tag name, then (after whitespace) characters outside quotes or whole
+    // quoted values; every character has one way to match, so no backtracking.
+    for (const tag of markup.matchAll(/<(\w+)(\s(?:[^<>"]|"[^"]*")*)?>/g)) {
+        const attrs = parseAttributes(tag[2] ?? '');
         if (attrs.id) {
             elements.push({ tagName: tag[1], attrs });
         }
     }
     return {
-        source: scripts[0][1],
-        lineOffset: markup.split('\n').length - 1,
+        scriptPath: path.resolve(path.dirname(htmlPath), external[0][1]),
+        factoryName: call[1],
         elements,
     };
 }
 
-const extracted = new Map();
-
-function extractedScriptPath(relativeHtmlPath, source) {
-    if (!extracted.has(relativeHtmlPath)) {
-        fs.mkdirSync(OUT_DIR, { recursive: true });
-        const name = relativeHtmlPath.replace(/[\\/]/g, '-').replace(/\.html$/, '.js');
-        const out = path.join(OUT_DIR, name);
-        fs.writeFileSync(out, source);
-        extracted.set(relativeHtmlPath, out);
+// Loads a page's script file (once; require() caches it) and returns the
+// factory it defines.
+function pageFactory(scriptPath, factoryName) {
+    require(scriptPath);
+    const factory = globalThis[factoryName];
+    if (typeof factory !== 'function') {
+        throw new TypeError(`${scriptPath} does not define ${factoryName}`);
     }
-    return extracted.get(relativeHtmlPath);
+    return factory;
 }
 
 /**
- * Loads a page's inline script into a fresh context.
+ * Runs a page's script against a fresh fake window.
  *
  * @param {string} relativeHtmlPath page path relative to the repository root
  * @param {object} [options]
  * @param {object} [options.navigator] the page's `navigator`
  * @param {object} [options.globals] extra globals (for example `JSZip`)
- * @returns the page: `window` (the script's global object), `document`,
- *   `localStorage`, `timers`, captured `console` calls, `alerts`, `blobs`, and
- *   `run(code)` to evaluate code in the page (reaches `let`/`const` bindings).
+ * @returns the page: `window` (the object the script was given; its
+ *   functions are on it), `document`, `localStorage`, `timers`, captured
+ *   `console` calls, `alerts`, `blobs`, and `state()`, the script's current
+ *   top-level `let`/`const` values that the tests look at.
  */
 export function loadPage(relativeHtmlPath, options = {}) {
-    const { source, lineOffset, elements } = parsePage(path.join(ROOT, relativeHtmlPath));
+    const { scriptPath, factoryName, elements } = parsePage(path.join(ROOT, relativeHtmlPath));
     const document = new FakeDocument();
     elements.forEach(({ tagName, attrs }) => document.add(attrs.id, tagName, attrs));
 
@@ -263,9 +266,7 @@ export function loadPage(relativeHtmlPath, options = {}) {
     };
     sandbox.window = sandbox;
 
-    const context = vm.createContext(sandbox);
-    const filename = pathToFileURL(extractedScriptPath(relativeHtmlPath, source)).href;
-    vm.runInContext(source, context, { filename });
+    const state = pageFactory(scriptPath, factoryName)(sandbox);
 
     return {
         window: sandbox,
@@ -276,13 +277,12 @@ export function loadPage(relativeHtmlPath, options = {}) {
         alerts,
         blobs,
         dialogs,
-        lineOffset,
-        run: (code) => vm.runInContext(code, context),
+        state,
     };
 }
 
-// Copies a value out of the page's realm so it can be compared with
-// assert.deepStrictEqual (which also compares prototypes).
+// Copies a value into plain objects and arrays (no class prototypes), so it
+// can be compared with assert.deepStrictEqual, which also compares prototypes.
 export function plain(value) {
-    return JSON.parse(JSON.stringify(value));
+    return structuredClone(value);
 }

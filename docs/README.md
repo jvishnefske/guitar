@@ -78,7 +78,8 @@ Based on standard Stratocaster dimensions:
 
 ```
 stratocaster-cad/
-├── index.html          # Complete self-contained application
+├── index.html          # The application page
+├── index.js            # Its script (all of the application's code)
 ├── README.md           # This file
 └── examples/           # Example exports (optional)
     ├── stratocaster_fretboard.svg

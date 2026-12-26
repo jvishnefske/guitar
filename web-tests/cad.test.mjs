@@ -25,7 +25,7 @@ function loadCad(options) {
 }
 
 function spec(page) {
-    return page.run('spec');
+    return page.state().spec;
 }
 
 function assertWellFormedTemplate(svg) {
@@ -122,7 +122,7 @@ describe('allFretPositions', () => {
 
 describe('SVGPath', () => {
     test('builds path data from the drawing commands', () => {
-        const SVGPath = loadCad().run('SVGPath');
+        const SVGPath = loadCad().state().SVGPath;
         const path = new SVGPath()
             .moveTo(0, 1.5)
             .lineTo(10, -2)
@@ -141,11 +141,11 @@ describe('SVGPath', () => {
 describe('SVG generators', () => {
     test('default specification produces every template', () => {
         const page = loadCad();
-        const svgs = Object.values(page.run('SVG_TEMPLATES')).map((template) => template.generate());
+        const svgs = Object.values(page.state().SVG_TEMPLATES).map((template) => template.generate());
         assert.equal(svgs.length, 5);
         svgs.forEach(assertWellFormedTemplate);
         assert.deepEqual(
-            Object.values(page.run('SVG_TEMPLATES')).map((template) => template.filename),
+            Object.values(page.state().SVG_TEMPLATES).map((template) => template.filename),
             SVG_NAMES,
         );
     });
@@ -157,8 +157,8 @@ describe('SVG generators', () => {
         // 8 single dots and a double dot at the 12th fret
         assert.equal(svg.match(/class="inlay"/g).length, 10);
 
-        page.run('renderOptions').include_fret_slots = false;
-        page.run('renderOptions').include_inlays = false;
+        page.state().renderOptions.include_fret_slots = false;
+        page.state().renderOptions.include_inlays = false;
         const bare = page.window.generateFretboardSVG();
         assertWellFormedTemplate(bare);
         assert.doesNotMatch(bare, /class="fret-slot"|class="inlay"/);
@@ -383,11 +383,11 @@ describe('handleParamChange', () => {
     test('checkboxes and selects update the options and the specification', () => {
         const page = loadCad();
         page.window.handleParamChange({ target: { id: 'include_inlays', type: 'checkbox', checked: false } });
-        assert.equal(page.run('renderOptions').include_inlays, false);
+        assert.equal(page.state().renderOptions.include_inlays, false);
         assert.equal(JSON.parse(page.localStorage.getItem('stratocaster-cad-options')).include_inlays, false);
 
         page.window.handleParamChange({ target: { id: 'include_fret_slots', type: 'checkbox', checked: false } });
-        assert.equal(page.run('renderOptions').include_fret_slots, false);
+        assert.equal(page.state().renderOptions.include_fret_slots, false);
 
         page.window.handleParamChange({ target: { id: 'body_shape', type: 'select-one', value: 'TELECASTER' } });
         assert.equal(spec(page).body.shape, 'TELECASTER');
@@ -510,7 +510,7 @@ describe('updatePreview', () => {
 describe('downloads', () => {
     test('downloadSVG saves each template under its file name', () => {
         const page = loadCad();
-        Object.keys(page.run('SVG_TEMPLATES')).forEach((type) => page.window.downloadSVG(type));
+        Object.keys(page.state().SVG_TEMPLATES).forEach((type) => page.window.downloadSVG(type));
         const anchors = page.document.created.filter((element) => element.tagName === 'a');
         assert.deepEqual(anchors.map((a) => a.download), SVG_NAMES);
         assert.ok(anchors.every((a) => a.clicks === 1 && a.href === 'blob:fake'));
@@ -596,7 +596,7 @@ describe('downloads', () => {
     test('downloadAll creates no archive when nothing can be generated', async () => {
         const JSZip = freshJSZip();
         const page = loadCad({ globals: { JSZip } });
-        page.run('spec = { fretboard: null, neck: null, body: null, headstock: null }');
+        Object.assign(page.state().spec, { fretboard: null, neck: null, body: null, headstock: null });
         await page.window.downloadAll();
         assert.equal(JSZip.instances.length, 0);
         assert.equal(page.blobs.length, 0);
@@ -719,7 +719,7 @@ describe('sidebar and presets', () => {
         assert.equal(spec(page).body.width, 300);
         assert.equal(spec(page).body.length, 400);
         assert.deepEqual(plain(spec(page).extra), { a: 1 });
-        assert.equal(page.run('renderOptions').include_fret_slots, false);
+        assert.equal(page.state().renderOptions.include_fret_slots, false);
         assert.match(page.document.getElementById('sidebar').innerHTML, /id="body_width" value="300"/);
         assert.match(page.document.getElementById('preview-container').innerHTML, /Stratocaster Fretboard/);
         // The parameter handler every input and select gets, plus the preset handler.
@@ -732,7 +732,7 @@ describe('sidebar and presets', () => {
         page.localStorage.setItem('stratocaster-cad-presets', '{not json');
         page.document.remove('preset-select');
         page.document.dispatch('DOMContentLoaded');
-        assert.deepEqual(plain(spec(page)), plain(page.run('DEFAULT_SPEC')));
+        assert.deepEqual(plain(spec(page)), plain(page.state().DEFAULT_SPEC));
         assert.equal(page.console.warn.length, 1);
         assert.match(page.console.warn[0], /Failed to load from localStorage/);
         assert.deepEqual(plain(page.window.getPresetList()), []);

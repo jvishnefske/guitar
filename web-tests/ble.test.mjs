@@ -84,7 +84,8 @@ function lastLog(page) {
 }
 
 function connectionState(page) {
-    return page.run('[device, server, controlChar, statusChar]');
+    const { device, server, controlChar, statusChar } = page.state();
+    return [device, server, controlChar, statusChar];
 }
 
 function assertNotConnected({ page, el }) {
