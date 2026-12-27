@@ -5,7 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # ready_for_review re-runs the checks, including the SonarCloud scan, when a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -83,7 +88,16 @@ jobs:
           --test-coverage-lines=100
           --test-coverage-branches=99
           --test-coverage-functions=100
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=lcov --test-reporter-destination=lcov-web.info
           'web-tests/*.test.mjs'
+
+      - name: Upload lcov report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lcov-web
+          path: lcov-web.info
+          if-no-files-found: error
 
   coverage:
     name: coverage
@@ -113,3 +127,39 @@ jobs:
           name: lcov
           path: lcov.info
           if-no-files-found: ignore
+
+  sonar:
+    # CI analysis, so SonarCloud gets both coverage reports (automatic analysis can't
+    # import them). Needs the SONAR_TOKEN secret and automatic analysis turned off.
+    name: sonarcloud
+    needs: [coverage, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for blame and new-code detection
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          components: clippy
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lcov
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lcov-web
+      - name: Check for the SonarCloud token
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::SONAR_TOKEN secret is not set; SonarCloud can't receive this analysis."
+            exit 1
+          fi
+      - name: SonarCloud scan
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
