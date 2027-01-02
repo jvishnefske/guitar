@@ -232,7 +232,10 @@ globalThis.guitarCadPage = function guitarCadPage(window) {
     }
 
     function deepMerge(target, source) {
-        for (const key in source) {
+        for (const key of Object.keys(source)) {
+            // These keys would reach Object.prototype (or a constructor's
+            // prototype) instead of an own property of the specification.
+            if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
             if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
                 if (!target[key]) target[key] = {};
                 deepMerge(target[key], source[key]);
