@@ -726,6 +726,21 @@ describe('sidebar and presets', () => {
         assert.equal(page.document.getElementById('preset-select').listenerCount('change'), 2);
     });
 
+    test('a stored specification cannot pollute object prototypes', () => {
+        const page = loadCad();
+        page.localStorage.setItem(
+            'stratocaster-cad-spec',
+            '{"body": {"width": 310, "__proto__": {"polluted": 1}}, "constructor": {"prototype": {"polluted": 2}}, "__proto__": {"polluted": 3}, "prototype": {"polluted": 4}}',
+        );
+        page.document.dispatch('DOMContentLoaded');
+        assert.equal(spec(page).body.width, 310);
+        assert.equal({}.polluted, undefined);
+        assert.equal(spec(page).polluted, undefined);
+        assert.equal(spec(page).body.polluted, undefined);
+        assert.equal(Object.hasOwn(spec(page), 'constructor'), false);
+        assert.equal(Object.hasOwn(spec(page), 'prototype'), false);
+    });
+
     test('the page starts from the defaults when storage is unreadable', () => {
         const page = loadCad();
         page.localStorage.setItem('stratocaster-cad-spec', '{not json');

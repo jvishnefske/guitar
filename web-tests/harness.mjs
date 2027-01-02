@@ -178,12 +178,23 @@ function parseAttributes(text) {
 // the static elements that carry an id.
 function parsePage(htmlPath) {
     const html = fs.readFileSync(htmlPath, 'utf8');
-    const external = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)];
-    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    if (external.length !== 1 || inline.length !== 1 || (html.match(/<script/g) ?? []).length !== 2) {
+    // HTML tag names are case-insensitive and an end tag may carry whitespace
+    // (`</script >`), so match every spelling a browser would accept.
+    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)];
+    const external = [];
+    const inline = [];
+    for (const script of scripts) {
+        const src = /^\s+src="([^"]+)"\s*$/i.exec(script[1]);
+        if (src !== null && script[2] === '') {
+            external.push({ index: script.index, src: src[1] });
+        } else if (script[1].trim() === '') {
+            inline.push({ index: script.index, body: script[2] });
+        }
+    }
+    if (external.length !== 1 || inline.length !== 1 || (html.match(/<script\b/gi) ?? []).length !== 2) {
         throw new Error(`${htmlPath}: expected one <script src> and one inline <script>`);
     }
-    const call = /^(\w+)\(window\);$/.exec(inline[0][1]);
+    const call = /^(\w+)\(window\);$/.exec(inline[0].body);
     if (call === null || inline[0].index < external[0].index) {
         throw new Error(`${htmlPath}: the inline <script> must only call the factory with window, after the script file`);
     }
@@ -198,7 +209,7 @@ function parsePage(htmlPath) {
         }
     }
     return {
-        scriptPath: path.resolve(path.dirname(htmlPath), external[0][1]),
+        scriptPath: path.resolve(path.dirname(htmlPath), external[0].src),
         factoryName: call[1],
         elements,
     };
